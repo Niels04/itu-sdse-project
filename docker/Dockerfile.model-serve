@@ -1,0 +1,20 @@
+
+# Start from Python 3.13 with uv
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+
+WORKDIR /app
+
+# Install the packages from uv.lock without the development tools
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
+
+ENV PATH="/app/.venv/bin:$PATH"
+
+# Add the service code, exported model, and drift baseline.
+COPY vial_classifier/ ./vial_classifier/
+COPY models/model/ ./models/model/
+COPY artifacts/drift_baseline_stats.json ./artifacts/drift_baseline_stats.json
+
+EXPOSE 5001
+
+CMD ["python", "-m", "vial_classifier.serve"]

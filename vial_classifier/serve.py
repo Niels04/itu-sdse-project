@@ -84,9 +84,13 @@ def _start_scoring_server():
     atexit.register(lambda: proc.poll() is None and proc.terminate())
     return proc
 
-scoring_proc = _start_scoring_server()
-print("Scoring server starting on port", upstream_port)
 
+# Code possibly interfiering with dorker code
+
+# scoring_proc = _start_scoring_server()
+# print("Scoring server starting on port", upstream_port)
+
+scoring_proc = None
 
 
 # Drift detection functions
@@ -330,122 +334,154 @@ def drift(days: int = Query(default=drift_default_days, ge=1)):
 
 print("API defined")
 
-import threading
 
-# uvicorn.run would block the notebook, so the API runs in a background thread
-api_config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="info")
-api_server = uvicorn.Server(api_config)
+def main():
+    global scoring_proc
 
-api_thread = threading.Thread(target=api_server.run, daemon=True)
-api_thread.start()
-print(f"API server starting on http://localhost:{port} (background thread)")
+    scoring_proc = _start_scoring_server()
+    print("Scoring server starting on port", upstream_port)
 
-import requests
-
-# Wait for the scoring server to come up (loading torch takes a while)
-for attempt in range(120):
     try:
-        r = requests.get(f"http://localhost:{port}/health", timeout=2)
-        print(f"[{attempt}] /health -> {r.status_code} {r.text.strip()}")
-        if r.status_code == 200:
-            print("Model server is ready!")
-            break
-    except requests.RequestException:
-        print(f"[{attempt}] waiting for the API server...")
-    time.sleep(2)
+        # Keep the API in the foreground so the container stays running.
+        uvicorn.run(
+            app,
+            host="0.0.0.0",
+            port=port,
+            log_level="info",
+        )
+    finally:
+        if scoring_proc is not None and scoring_proc.poll() is None:
+            scoring_proc.terminate()
+            try:
+                scoring_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                scoring_proc.kill()
+                scoring_proc.wait()
+            print("Scoring server stopped")
+
+
+if __name__ == "__main__":
+    main()
+
+
+# Commented out because it doesn't allow docker to work properly
+
+# import threading
+
+# # uvicorn.run would block the notebook, so the API runs in a background thread
+# api_config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="info")
+# api_server = uvicorn.Server(api_config)
+
+# api_thread = threading.Thread(target=api_server.run, daemon=True)
+# api_thread.start()
+# print(f"API server starting on http://localhost:{port} (background thread)")
+
+# import requests
+
+# # Wait for the scoring server to come up (loading torch takes a while)
+# for attempt in range(120):
+#     try:
+#         r = requests.get(f"http://localhost:{port}/health", timeout=2)
+#         print(f"[{attempt}] /health -> {r.status_code} {r.text.strip()}")
+#         if r.status_code == 200:
+#             print("Model server is ready!")
+#             break
+#     except requests.RequestException:
+#         print(f"[{attempt}] waiting for the API server...")
+#     time.sleep(2)
 
 
 
-# # Test the endpoint
-# Send one of the test images to the endpoint as base64 
-# (the portable contract - the server can also take file paths, but those only work when the file is on the server's machine).
+# # # Test the endpoint
+# # Send one of the test images to the endpoint as base64 
+# # (the portable contract - the server can also take file paths, but those only work when the file is on the server's machine).
 
-import base64
+# import base64
 
-test_metadata = pd.read_csv("data/test/metadata.csv")
-sample_file = test_metadata.iloc[0]["filename"]
-sample_label = int(test_metadata.iloc[0]["class"])
-print(f"Sample image: {sample_file} (label={sample_label})")
+# test_metadata = pd.read_csv("data/test/metadata.csv")
+# sample_file = test_metadata.iloc[0]["filename"]
+# sample_label = int(test_metadata.iloc[0]["class"])
+# print(f"Sample image: {sample_file} (label={sample_label})")
 
-with open(Path("data/test") / sample_file, "rb") as f:
-    img_b64 = base64.b64encode(f.read()).decode()
+# with open(Path("data/test") / sample_file, "rb") as f:
+#     img_b64 = base64.b64encode(f.read()).decode()
 
-payload = {"instances": [img_b64]}
+# payload = {"instances": [img_b64]}
 
-r = requests.post(f"http://localhost:{port}/infer", json=payload, timeout=60)
-print("POST /infer ->", r.status_code)
-pprint(r.json())
+# r = requests.post(f"http://localhost:{port}/infer", json=payload, timeout=60)
+# print("POST /infer ->", r.status_code)
+# pprint(r.json())
 
-print("GET /version ->", requests.get(f"http://localhost:{port}/version").json())
-print("GET /health  ->", requests.get(f"http://localhost:{port}/health").json())
-
-
-
-# # DRIFT
-# The serving wrapper logged our request(s) to `artifacts/inference_log.json`. 
-# The drift check compares the logged confidences and predicted-class distribution against the baseline statistics from 
-# training with two-sample KS tests. 
-# The `/drift` endpoint of the service runs exactly this over the requests the container has seen.
-
-
-logs = load_inference_logs(inference_log_path)
-
-print(f"Logged requests: {len(logs)}")
-pprint(logs[-3:])
-
-baseline = load_baseline_stats()
-drift_results = detect_drift(logs, days=drift_default_days, baseline_stats=baseline)
-print("\nDrift check results:")
-pprint(drift_results)
-
-if drift_results["overall_drift_detected"]:
-    print("\n!! Drift detected - time to retrain and redeploy")
-else:
-    print("\nNo drift detected")
-
-# The endpoint does the same check over HTTP
-print("\nGET /drift ->")
-pprint(requests.get(f"http://localhost:{port}/drift").json())
+# print("GET /version ->", requests.get(f"http://localhost:{port}/version").json())
+# print("GET /health  ->", requests.get(f"http://localhost:{port}/health").json())
 
 
 
-# # DEPLOY
-# Everything above ran on the Databricks job cluster. Getting the model into production was a manual hand-off: 
-# build the Docker image with the exported model baked in, push it to the GitHub Container Registry and let the DigitalOcean 
-# App Platform deploy it from the app spec (`infra/digitalocean/app.yaml`):
-
-# ```
-# ghcr.io/<owner>/model-serve:<tag>   <- built and pushed in CI
-# infra/digitalocean/app.yaml         <- App Platform spec (note the __OWNER__ and __TAG__ placeholders)
-# ```
-
-# Your job is to automate exactly that hand-off: turn the two notebooks into a proper pipeline (modular Python, Dagger) that trains,
-# exports and serves the model, and a CI/CD setup that builds the image and deploys it - including the retrain-and-redeploy 
-# loop when the drift check fires.
+# # # DRIFT
+# # The serving wrapper logged our request(s) to `artifacts/inference_log.json`. 
+# # The drift check compares the logged confidences and predicted-class distribution against the baseline statistics from 
+# # training with two-sample KS tests. 
+# # The `/drift` endpoint of the service runs exactly this over the requests the container has seen.
 
 
-# This is what the platform team used to run by hand - now it belongs in CI/CD.
-# Nothing here is executed by the notebook.
+# logs = load_inference_logs(inference_log_path)
 
-# !docker build -t ghcr.io/OWNER/model-serve:TAG -f docker/Dockerfile.model-serve .
-# !docker push ghcr.io/OWNER/model-serve:TAG
-#
-# # render the placeholders in the app spec and hand it to DigitalOcean
-# !doctl apps spec validate infra/digitalocean/app.yaml
-# !doctl apps create --spec infra/digitalocean/app.yaml   # first time
-# !doctl apps update APP_ID --spec infra/digitalocean/app.yaml  # after that
+# print(f"Logged requests: {len(logs)}")
+# pprint(logs[-3:])
+
+# baseline = load_baseline_stats()
+# drift_results = detect_drift(logs, days=drift_default_days, baseline_stats=baseline)
+# print("\nDrift check results:")
+# pprint(drift_results)
+
+# if drift_results["overall_drift_detected"]:
+#     print("\n!! Drift detected - time to retrain and redeploy")
+# else:
+#     print("\nNo drift detected")
+
+# # The endpoint does the same check over HTTP
+# print("\nGET /drift ->")
+# pprint(requests.get(f"http://localhost:{port}/drift").json())
 
 
-# # Cleanup
 
-# Stop the local servers. (In production the FastAPI app runs as the container's main process; the scoring server 
-# stays a subprocess of it.)
+# # # DEPLOY
+# # Everything above ran on the Databricks job cluster. Getting the model into production was a manual hand-off: 
+# # build the Docker image with the exported model baked in, push it to the GitHub Container Registry and let the DigitalOcean 
+# # App Platform deploy it from the app spec (`infra/digitalocean/app.yaml`):
 
-api_server.should_exit = True
-if scoring_proc is not None and scoring_proc.poll() is None:
-    scoring_proc.terminate()
-    scoring_proc.wait(timeout=10)
-    print("Scoring server stopped")
-print("API server stopped")
+# # ```
+# # ghcr.io/<owner>/model-serve:<tag>   <- built and pushed in CI
+# # infra/digitalocean/app.yaml         <- App Platform spec (note the __OWNER__ and __TAG__ placeholders)
+# # ```
+
+# # Your job is to automate exactly that hand-off: turn the two notebooks into a proper pipeline (modular Python, Dagger) that trains,
+# # exports and serves the model, and a CI/CD setup that builds the image and deploys it - including the retrain-and-redeploy 
+# # loop when the drift check fires.
+
+
+# # This is what the platform team used to run by hand - now it belongs in CI/CD.
+# # Nothing here is executed by the notebook.
+
+# # !docker build -t ghcr.io/OWNER/model-serve:TAG -f docker/Dockerfile.model-serve .
+# # !docker push ghcr.io/OWNER/model-serve:TAG
+# #
+# # # render the placeholders in the app spec and hand it to DigitalOcean
+# # !doctl apps spec validate infra/digitalocean/app.yaml
+# # !doctl apps create --spec infra/digitalocean/app.yaml   # first time
+# # !doctl apps update APP_ID --spec infra/digitalocean/app.yaml  # after that
+
+
+# # # Cleanup
+
+# # Stop the local servers. (In production the FastAPI app runs as the container's main process; the scoring server 
+# # stays a subprocess of it.)
+
+# api_server.should_exit = True
+# if scoring_proc is not None and scoring_proc.poll() is None:
+#     scoring_proc.terminate()
+#     scoring_proc.wait(timeout=10)
+#     print("Scoring server stopped")
+# print("API server stopped")
 
 

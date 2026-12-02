@@ -175,39 +175,93 @@ def wait_for_deployment(model_name, version, stage='Staging', max_attempts=20):
     return status
 
 # Find the registered version that belongs to the winning run
-versions = [mv for mv in client.search_model_versions(f"name='{model_name}'") if mv.run_id == run_id]
-if not versions:
-    print("Run was not registered yet, registering it now")
-    model_details = mlflow.register_model(f"runs:/{run_id}/{artifact_path}", name=model_name)
-    version = model_details.version
+
+if run_id is None:
+    # In case the trained model did not beat Production leave it unchanged 
+    # and do not register runs:/None/...
+    version = prod_model_version
+    print(f"Keeping Production version {version}; no promotion.")
 else:
-    version = versions[0].version
+    # Find the winning run
+    versions = [
+        mv
+        for mv in client.search_model_versions(f"name='{model_name}'")
+        if mv.run_id == run_id
+    ]
 
-print(f"Promoting {model_name} version {version}")
+    if not versions:
+        print("Run was not registered yet, registering it now")
+        model_details = mlflow.register_model(
+            f"runs:/{run_id}/{artifact_path}",
+            name=model_name,
+        )
+        version = model_details.version
+    else:
+        version = versions[0].version
 
-# Always via Staging
-model_version_details = dict(client.get_model_version(name=model_name, version=version))
-if model_version_details['current_stage'] != 'Staging':
-    client.transition_model_version_stage(
-        name=model_name,
-        version=version,
-        stage="Staging",
-        archive_existing_versions=True,
+    print(f"Promoting {model_name} version {version}")
+
+    model_version_details = dict(
+        client.get_model_version(name=model_name, version=version)
     )
-    wait_for_deployment(model_name, version, 'Staging')
+    if model_version_details["current_stage"] != "Staging":
+        client.transition_model_version_stage(
+            name=model_name,
+            version=version,
+            stage="Staging",
+            archive_existing_versions=True,
+        )
+        wait_for_deployment(model_name, version, "Staging")
 
-# And to Production (we only get here if the comparison above decided we should)
-if run_id is not None:
     client.transition_model_version_stage(
         name=model_name,
         version=version,
         stage="Production",
         archive_existing_versions=True,
     )
-    wait_for_deployment(model_name, version, 'Production')
-    client.set_registered_model_alias(name=model_name, alias="Production", version=str(version))
+    wait_for_deployment(model_name, version, "Production")
+    client.set_registered_model_alias(
+        name=model_name,
+        alias="Production",
+        version=str(version),
+    )
     client.set_model_version_tag(model_name, version, "deployed_to", "production")
     print(f"{model_name} version {version} is now in Production")
+
+
+# versions = [mv for mv in client.search_model_versions(f"name='{model_name}'") if mv.run_id == run_id]
+# if not versions:
+#     print("Run was not registered yet, registering it now")
+#     model_details = mlflow.register_model(f"runs:/{run_id}/{artifact_path}", name=model_name)
+#     version = model_details.version
+# else:
+#     version = versions[0].version
+
+# print(f"Promoting {model_name} version {version}")
+
+# # Always via Staging
+# model_version_details = dict(client.get_model_version(name=model_name, version=version))
+# if model_version_details['current_stage'] != 'Staging':
+#     client.transition_model_version_stage(
+#         name=model_name,
+#         version=version,
+#         stage="Staging",
+#         archive_existing_versions=True,
+#     )
+#     wait_for_deployment(model_name, version, 'Staging')
+
+# # And to Production (we only get here if the comparison above decided we should)
+# if run_id is not None:
+#     client.transition_model_version_stage(
+#         name=model_name,
+#         version=version,
+#         stage="Production",
+#         archive_existing_versions=True,
+#     )
+#     wait_for_deployment(model_name, version, 'Production')
+#     client.set_registered_model_alias(name=model_name, alias="Production", version=str(version))
+#     client.set_model_version_tag(model_name, version, "deployed_to", "production")
+#     print(f"{model_name} version {version} is now in Production")
 
 
 
@@ -226,6 +280,15 @@ from datetime import datetime, timezone
 def resolve_model_uri():
     """Resolve which model to serve: Production alias, else the newest
     registered version, else the latest run's artifact."""
+
+    # Export the latest trained candidate in case the current candidate ties with Production
+    try:
+        mv = client.get_model_version_by_alias(name=model_name, alias="best")
+        source = getattr(mv, "source", None) or mv.storage_location
+        return source, f"{model_name} version {mv.version} (best alias)"
+    except Exception:
+        pass
+
     try:
         mv = client.get_model_version_by_alias(name=model_name, alias="Production")
         source = getattr(mv, "source", None) or mv.storage_location
