@@ -16,6 +16,13 @@ import (
 
 const baseImage = "ghcr.io/astral-sh/uv:python3.13-bookworm"
 
+// Azure: the CLI image and the app that az_setup.md created once by hand.
+const (
+	azureCLIImage      = "mcr.microsoft.com/azure-cli"
+	azureApp           = "mlops-itu-jtk"
+	azureResourceGroup = "mlops-itu-rg"
+)
+
 func main() {
 	ctx := context.Background()
 	if err := run(ctx); err != nil {
@@ -76,6 +83,11 @@ func run(ctx context.Context) error {
 		}
 
 		fmt.Println(imgRef) // <- replace this with publishing the container
+
+		// Deploy: move the Azure app to the image published above.
+		if _, err := deployStage(client, imgRef).Sync(ctx); err != nil {
+			return fmt.Errorf("deploy failed: %w", err)
+		}
 	}
 
 	return nil
@@ -121,6 +133,31 @@ func trainStage(c *dagger.Container) *dagger.Container {
 // exportStage registers the best run and exports the servable model to models/model.
 func exportStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "python", "vial_classifier/modeling/export.py"})
+}
+
+// deployStage moves the Azure Container App to the newly published image.
+// It runs the Azure CLI in a container and logs in as a service principal,
+// so no browser is needed. The credentials reach the container as Dagger
+// secrets, so they never appear in the logs.
+func deployStage(client *dagger.Client, imgRef string) *dagger.Container {
+	clientID := client.SetSecret("azure-client-id", os.Getenv("AZURE_CLIENT_ID"))
+	clientSecret := client.SetSecret("azure-client-secret", os.Getenv("AZURE_CLIENT_SECRET"))
+	tenantID := client.SetSecret("azure-tenant-id", os.Getenv("AZURE_TENANT_ID"))
+
+	return client.Container().
+		From(azureCLIImage).
+		WithSecretVariable("AZURE_CLIENT_ID", clientID).
+		WithSecretVariable("AZURE_CLIENT_SECRET", clientSecret).
+		WithSecretVariable("AZURE_TENANT_ID", tenantID).
+		// sh -c fills in the variables; az itself would not.
+		WithExec([]string{"sh", "-c",
+			`az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID"`}).
+		// containerapp is an az extension; install it without asking.
+		WithExec([]string{"az", "config", "set", "extension.use_dynamic_install=yes_without_prompt"}).
+		WithExec([]string{"az", "containerapp", "update",
+			"--name", azureApp,
+			"--resource-group", azureResourceGroup,
+			"--image", imgRef})
 }
 
 // ------- UTILITY FUNCTIONS
