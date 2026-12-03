@@ -905,10 +905,10 @@ import torchvision.transforms as transforms
 class SimpleLoggingWrapper(mlflow.pyfunc.PythonModel):
     """Wrapper that logs inference requests and returns predictions."""
 
-    def __init__(self, model=None, model_path=None, log_path=Path(inference_log_path), threshold=threshold):
+    def __init__(self, model=None, model_path=None, log_path=inference_log_path, threshold=threshold):
         self.model = model
         self.model_path = model_path
-        self.log_path = Path(log_path)
+        self.log_path = str(log_path)
         self.threshold = threshold
 
         # Transform for preprocessing images (same as training, no augmentation)
@@ -922,7 +922,7 @@ class SimpleLoggingWrapper(mlflow.pyfunc.PythonModel):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Ensure log directory exists
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        Path(self.log_path).parent.mkdir(parents=True, exist_ok=True)
 
     def get_raw_model(self):
         """Return the underlying PyTorch model for direct access."""
@@ -959,10 +959,11 @@ class SimpleLoggingWrapper(mlflow.pyfunc.PythonModel):
 
     def _log_request(self, request_data):
         """Append a request log entry to the JSON log file."""
+        log_path = Path(self.log_path)
         try:
             logs = []
-            if self.log_path.exists():
-                with open(self.log_path, 'r') as f:
+            if log_path.exists():
+                with open(log_path, "r") as f:
                     try:
                         logs = json.load(f)
                         if not isinstance(logs, list):
@@ -972,7 +973,7 @@ class SimpleLoggingWrapper(mlflow.pyfunc.PythonModel):
 
             logs.append(request_data)
 
-            with open(self.log_path, 'w') as f:
+            with open(log_path, "w") as f:
                 json.dump(logs, f, indent=2)
         except Exception as e:
             print(f"Warning: Failed to log request: {e}")
