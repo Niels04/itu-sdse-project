@@ -57,11 +57,6 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("pipeline failed: %w", err)
 	}
 
-	fmt.Println("Pipeline finished")
-
-	// Here will be the pipeline part that produces the serving container:
-	// (for now this just prints the image reference under which the image will be published to ghcr.io)
-
 	// Only publish if on main branch:
 	if os.Getenv("GITHUB_REF") == "refs/heads/main" {
 		// get the sha of the current commit
@@ -75,8 +70,12 @@ func run(ctx context.Context) error {
 			return fmt.Errorf("pipeline failed: %w", err)
 		}
 
-		fmt.Println(imgRef) // <- replace this with publishing the container
+		if err := publishStage(ctx, client, modelTested, "Niels04", imgRef); err != nil {
+			return fmt.Errorf("pipeline failed: %w", err)
+		}
 	}
+
+	fmt.Println("Pipeline finished")
 
 	return nil
 }
@@ -133,6 +132,23 @@ func imageRef(owner, sha string) (string, error) {
 	// GHCR only accepts lowercase names, so "Niels04" becomes "niels04".
 	return "ghcr.io/" + strings.ToLower(owner) + "/model-serve:" + sha, nil
 
+}
+
+func publishStage(ctx context.Context, client *dagger.Client, tested *dagger.Container, owner, ref string) error {
+	tokenValue := os.Getenv("GITHUB_TOKEN")
+	if tokenValue == "" {
+		return errors.New("GITHUB_TOKEN is required to publish to GHCR")
+	}
+
+	token := client.SetSecret("ghcr-token", tokenValue)
+	image := tested.Directory("/app").DockerBuild(dagger.DirectoryDockerBuildOpts{
+		Dockerfile: "docker/Dockerfile.model-serve",
+	})
+
+	if _, err := image.WithRegistryAuth("ghcr.io", owner, token).Publish(ctx, ref); err != nil {
+		return fmt.Errorf("publish image %s: %w", ref, err)
+	}
+	return nil
 }
 
 // currentCommitSHA() returns the SHA of the current git commit
