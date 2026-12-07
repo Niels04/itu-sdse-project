@@ -4,15 +4,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"encoding/json"
-	"net/http"
-	"net/url"
 
 	"dagger.io/dagger"
 )
@@ -87,7 +87,7 @@ func run(ctx context.Context) error {
 		// Request an OIDC token only when deploying from main.
 		federatedToken, err := getGitHubOIDCToken(ctx)
 		if err != nil {
-    		return fmt.Errorf("get Azure OIDC token: %w", err)
+			return fmt.Errorf("get Azure OIDC token: %w", err)
 		}
 
 		// Deploy: move the Azure app to the image published above.
@@ -160,7 +160,7 @@ func deployStage(client *dagger.Client, imgRef string, federatedToken string) *d
 	if federatedToken == "" {
 		panic("federated token is empty")
 	}
-	
+
 	clientID := client.SetSecret("azure-client-id", os.Getenv("AZURE_CLIENT_ID"))
 	tenantID := client.SetSecret("azure-tenant-id", os.Getenv("AZURE_TENANT_ID"))
 	token := client.SetSecret("azure-federated-token", federatedToken)
@@ -175,8 +175,8 @@ func deployStage(client *dagger.Client, imgRef string, federatedToken string) *d
 		WithExec([]string{"sh", "-c",
 			`az login --service-principal -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$AZURE_FEDERATED_TOKEN"`}).
 		WithExec([]string{
-    		"sh", "-c",
-    		`az account set --subscription "$AZURE_SUBSCRIPTION_ID"`,
+			"sh", "-c",
+			`az account set --subscription "$AZURE_SUBSCRIPTION_ID"`,
 		}).
 		// containerapp is an az extension; install it without asking.
 		WithExec([]string{"az", "config", "set", "extension.use_dynamic_install=yes_without_prompt"}).
@@ -243,51 +243,51 @@ func checkArtifact(dir string) error {
 
 // getGitHubOIDCToken requests a short-lived OIDC token from GitHub.
 func getGitHubOIDCToken(ctx context.Context) (string, error) {
-    requestURL := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
-    requestToken := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+	requestURL := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+	requestToken := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
 
-    if requestURL == "" || requestToken == "" {
-        return "", errors.New("GitHub OIDC environment variables are missing")
-    }
+	if requestURL == "" || requestToken == "" {
+		return "", errors.New("GitHub OIDC environment variables are missing")
+	}
 
-    u, err := url.Parse(requestURL)
-    if err != nil {
-        return "", fmt.Errorf("parse OIDC request URL: %w", err)
-    }
+	u, err := url.Parse(requestURL)
+	if err != nil {
+		return "", fmt.Errorf("parse OIDC request URL: %w", err)
+	}
 
-    query := u.Query()
-    query.Set("audience", "api://AzureADTokenExchange")
-    u.RawQuery = query.Encode()
+	query := u.Query()
+	query.Set("audience", "api://AzureADTokenExchange")
+	u.RawQuery = query.Encode()
 
-    req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-    if err != nil {
-        return "", fmt.Errorf("create OIDC request: %w", err)
-    }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("create OIDC request: %w", err)
+	}
 
-    req.Header.Set("Authorization", "Bearer "+requestToken)
-    req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+requestToken)
+	req.Header.Set("Accept", "application/json")
 
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-        return "", fmt.Errorf("request GitHub OIDC token: %w", err)
-    }
-    defer resp.Body.Close()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request GitHub OIDC token: %w", err)
+	}
+	defer resp.Body.Close()
 
-    if resp.StatusCode != http.StatusOK {
-        return "", fmt.Errorf("GitHub OIDC request failed: HTTP %d", resp.StatusCode)
-    }
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub OIDC request failed: HTTP %d", resp.StatusCode)
+	}
 
-    var result struct {
-        Value string `json:"value"`
-    }
+	var result struct {
+		Value string `json:"value"`
+	}
 
-    if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-        return "", fmt.Errorf("decode OIDC response: %w", err)
-    }
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("decode OIDC response: %w", err)
+	}
 
-    if result.Value == "" {
-        return "", errors.New("GitHub returned an empty OIDC token")
-    }
+	if result.Value == "" {
+		return "", errors.New("GitHub returned an empty OIDC token")
+	}
 
-    return result.Value, nil
+	return result.Value, nil
 }
