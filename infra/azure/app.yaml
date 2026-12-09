@@ -11,6 +11,7 @@
 #   __ENVIRONMENT__      name of the Container Apps environment
 #   __LOCATION__         location (region) available to your account
 #   __GHCR_TOKEN__       GHCR classic token with package read access
+#   __TAG__              commit SHA of an image already on GHCR
 #
 # Deploy: follow az_setup.md, which fills in the placeholders and runs
 # `az containerapp create`. New images are deployed with
@@ -45,7 +46,7 @@ properties:
   template:
     containers:
       - name: model-serve
-        image: ghcr.io/__OWNER__/model-serve:latest
+        image: ghcr.io/__OWNER__/model-serve:__TAG__
         resources:
           # Consumption plan only allows fixed CPU/memory pairs; 1 vCPU
           # pairs with 2Gi. For 1Gi of RAM use cpu: 0.5 instead.
