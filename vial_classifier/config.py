@@ -11,6 +11,7 @@ threshold = 0.5
 early_stop_patience = 2
 scheduler_patience = 3
 random_state = 42
+mean_drift_threshold = 0.1
 
 # Image specifications
 image_size = (64, 64)
