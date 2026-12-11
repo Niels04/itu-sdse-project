@@ -99,23 +99,23 @@ def check_confidence_drift(current_confidences, baseline_stats):
         'baseline_mean': baseline_mean,
         'drift_detected': drift_detected,
         'threshold_ks': drift_ks_pvalue_threshold,
-        'threshold_mean': threshold,
+        'threshold_mean': mean_drift_threshold,
     }
 
 def check_class_distribution_drift(predictions, baseline_stats):
     """KS test of the predicted class distribution against the baseline."""
-    if not baseline_stats or 'class_distribution' not in baseline_stats:
+    if not baseline_stats or 'prediction_distribution' not in baseline_stats:
         return {'ks_statistic': 0.0, 'ks_pvalue': 1.0, 'drift_detected': False, 'threshold_ks': drift_ks_pvalue_threshold}
 
-    baseline = baseline_stats['class_distribution']
+    baseline = baseline_stats['prediction_distribution']
     baseline_total = baseline['total']
     current_total = len(predictions)
 
     if current_total == 0:
         return {'ks_statistic': 0.0, 'ks_pvalue': 1.0, 'drift_detected': False, 'threshold_ks': drift_ks_pvalue_threshold}
 
-    baseline_prop_0 = baseline['class_0_count'] / baseline_total
-    baseline_prop_1 = baseline['class_1_count'] / baseline_total
+    baseline_prop_0 = baseline['pred_0_count'] / baseline_total
+    baseline_prop_1 = baseline['pred_1_count'] / baseline_total
     baseline_dist = np.array([baseline_prop_0, baseline_prop_1])
 
     baseline_samples = np.random.choice([0, 1], size=baseline_total, p=baseline_dist)
