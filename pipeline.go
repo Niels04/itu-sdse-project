@@ -4,8 +4,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +18,13 @@ import (
 )
 
 const baseImage = "ghcr.io/astral-sh/uv:python3.13-bookworm"
+
+// Azure: the CLI image and the app that az_setup.md created once by hand.
+const (
+	azureCLIImage      = "mcr.microsoft.com/azure-cli"
+	azureApp           = "mlops-itu-jtk"
+	azureResourceGroup = "mlops-itu-rg"
+)
 
 func main() {
 	ctx := context.Background()
@@ -73,6 +83,17 @@ func run(ctx context.Context) error {
 		if err := publishStage(ctx, client, modelTested, "Niels04", imgRef); err != nil {
 			return fmt.Errorf("pipeline failed: %w", err)
 		}
+
+		// Request an OIDC token only when deploying from main.
+		federatedToken, err := getGitHubOIDCToken(ctx)
+		if err != nil {
+			return fmt.Errorf("get Azure OIDC token: %w", err)
+		}
+
+		// Deploy: move the Azure app to the image published above.
+		if _, err := deployStage(client, imgRef, federatedToken).Sync(ctx); err != nil {
+			return fmt.Errorf("deploy failed: %w", err)
+		}
 	}
 
 	fmt.Println("Pipeline finished")
@@ -120,6 +141,49 @@ func trainStage(c *dagger.Container) *dagger.Container {
 // exportStage registers the best run and exports the servable model to models/model.
 func exportStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "python", "vial_classifier/modeling/export.py"})
+}
+
+// deployStage moves the Azure Container App to the newly published image.
+// It runs the Azure CLI in a container and logs in as a service principal,
+// so no browser is needed. The credentials reach the container as Dagger
+// secrets, so they never appear in the logs.
+func deployStage(client *dagger.Client, imgRef string, federatedToken string) *dagger.Container {
+	if os.Getenv("AZURE_CLIENT_ID") == "" {
+		panic("AZURE_CLIENT_ID is missing")
+	}
+	if os.Getenv("AZURE_TENANT_ID") == "" {
+		panic("AZURE_TENANT_ID is missing")
+	}
+	if os.Getenv("AZURE_SUBSCRIPTION_ID") == "" {
+		panic("AZURE_SUBSCRIPTION_ID is missing")
+	}
+	if federatedToken == "" {
+		panic("federated token is empty")
+	}
+
+	clientID := client.SetSecret("azure-client-id", os.Getenv("AZURE_CLIENT_ID"))
+	tenantID := client.SetSecret("azure-tenant-id", os.Getenv("AZURE_TENANT_ID"))
+	token := client.SetSecret("azure-federated-token", federatedToken)
+
+	return client.Container().
+		From(azureCLIImage).
+		WithSecretVariable("AZURE_CLIENT_ID", clientID).
+		WithSecretVariable("AZURE_FEDERATED_TOKEN", token).
+		WithSecretVariable("AZURE_TENANT_ID", tenantID).
+		WithEnvVariable("AZURE_SUBSCRIPTION_ID", os.Getenv("AZURE_SUBSCRIPTION_ID")).
+		// sh -c fills in the variables; az itself would not.
+		WithExec([]string{"sh", "-c",
+			`az login --service-principal -u "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" --federated-token "$AZURE_FEDERATED_TOKEN"`}).
+		WithExec([]string{
+			"sh", "-c",
+			`az account set --subscription "$AZURE_SUBSCRIPTION_ID"`,
+		}).
+		// containerapp is an az extension; install it without asking.
+		WithExec([]string{"az", "config", "set", "extension.use_dynamic_install=yes_without_prompt"}).
+		WithExec([]string{"az", "containerapp", "update",
+			"--name", azureApp,
+			"--resource-group", azureResourceGroup,
+			"--image", imgRef})
 }
 
 // ------- UTILITY FUNCTIONS
@@ -175,4 +239,55 @@ func checkArtifact(dir string) error {
 		return fmt.Errorf("no MLflow model in %s: %w", dir, err)
 	}
 	return nil
+}
+
+// getGitHubOIDCToken requests a short-lived OIDC token from GitHub.
+func getGitHubOIDCToken(ctx context.Context) (string, error) {
+	requestURL := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+	requestToken := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+
+	if requestURL == "" || requestToken == "" {
+		return "", errors.New("GitHub OIDC environment variables are missing")
+	}
+
+	u, err := url.Parse(requestURL)
+	if err != nil {
+		return "", fmt.Errorf("parse OIDC request URL: %w", err)
+	}
+
+	query := u.Query()
+	query.Set("audience", "api://AzureADTokenExchange")
+	u.RawQuery = query.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("create OIDC request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+requestToken)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request GitHub OIDC token: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub OIDC request failed: HTTP %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Value string `json:"value"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("decode OIDC response: %w", err)
+	}
+
+	if result.Value == "" {
+		return "", errors.New("GitHub returned an empty OIDC token")
+	}
+
+	return result.Value, nil
 }
