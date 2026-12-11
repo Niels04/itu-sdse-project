@@ -2,7 +2,8 @@ import pytest
 import torch
 
 from pathlib import Path
-from vial_classifier.modeling.train import SimpleCNN, split_dataset
+from vial_classifier.modeling.model import SimpleCNN
+from vial_classifier.modeling.train import split_dataset
 
 # PURPOSE:
 #   python unit tests can be added here if necessary
