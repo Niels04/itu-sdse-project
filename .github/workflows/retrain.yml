@@ -1,0 +1,34 @@
+name: Retrain
+
+on:
+  schedule:
+    - cron: "23 5 * * *"   # every day at 05:23 UTC
+  workflow_dispatch:
+    inputs:
+      force_retrain:
+        description: "Start ci.yml even if no drift is found (to test the wiring)"
+        type: boolean
+        default: false
+
+jobs:
+  check-drift:
+    name: Check drift and start retraining
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      ENDPOINT: https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io
+    steps:
+      - name: Ask /drift on the Azure endpoint
+        id: drift
+        run: |
+          drift=$(curl -sf --retry 3 --retry-delay 10 "$ENDPOINT/drift" | jq -r '.overall_drift_detected')
+          echo "overall_drift_detected: $drift"
+          echo "drift=$drift" >> "$GITHUB_OUTPUT"
+
+      - name: Start ci.yml on main
+        if: steps.drift.outputs.drift == 'true' || inputs.force_retrain
+        run: gh workflow run ci.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
