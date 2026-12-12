@@ -89,7 +89,61 @@ Send the json payload for inference. Example output:
 See the instructions [here.](az_setup.md)
 
 ## Project Structure
-<martin fills this in>
+
+The repository follows the Cookiecutter Data Science layout (see [Decision-06](docs/decision_log.md)). All choices and their trade-offs are in the [decision log](docs/decision_log.md).
+
+### How the parts work together
+
+```mermaid
+flowchart LR
+    PR[Pull request or push] --> CI[ci.yml]
+    CI --> GT[Go tests]
+    GT --> P[pipeline.go]
+    P --> U[Unit tests] --> D[dvc pull] --> T[Train] --> E[Export] --> M[Model test]
+    M -- only on main --> PUB[Publish image to GHCR] --> DEP[Deploy to Azure]
+    RT[retrain.yml, every Monday] -- drift found --> CI
+    DEP --> API[Serving API: /health, /invocations, /drift]
+    API -. drift log .-> RT
+```
+
+### Folders and files
+
+```text
+.
+├── .github/workflows/
+│   ├── ci.yml                  Go tests + Dagger pipeline on every PR and on main
+│   └── retrain.yml             weekly /drift check that restarts ci.yml when drift is found
+├── data/                       DVC files for the metadata lists; the pictures are downloaded at run time
+├── docker/
+│   └── Dockerfile.model-serve  slim serving image
+├── docs/                       decision log, architecture diagrams, dataset description
+├── infra/azure/app.yaml        Azure Container App spec
+├── notebooks/                  the teachers' original notebooks (reference only)
+├── scripts/
+│   └── capture_reference.sh    runs the notebooks to record the reference results for the model test
+├── tests/
+│   ├── test_units.py           unit tests (data split, model output shape)
+│   ├── test_model.py           compares the trained model with the reference results
+│   └── fixtures/               the reference results
+├── vial_classifier/            the Python package
+│   ├── config.py               paths and parameters
+│   ├── dataset.py              downloads, loads and splits the pictures
+│   ├── features.py             image transforms
+│   ├── tracking.py             MLflow setup
+│   ├── monitoring.py           drift baseline and drift tests
+│   ├── serve.py                FastAPI in front of the MLflow scoring server
+│   └── modeling/
+│       ├── model.py            the CNN architecture (SimpleCNN)
+│       ├── train.py            training, evaluation and logging to MLflow
+│       └── export.py           picks the model to serve and exports it to models/model
+├── pipeline.go                 the Dagger pipeline: unit tests, data, train, export, model test; on main also publish and deploy
+├── pipeline_test.go            Go unit tests for the pipeline's helper functions
+├── pyproject.toml, uv.lock     the locked Python environment
+├── az_setup.md                 one-time Azure setup
+└── task.md                     the teachers' task description
+```
+
+A run also creates `models/model/`, `artifacts/` and `mlflow-state/`. They are not in Git.
 
 ## Pipeline
 <maia fills this in>
