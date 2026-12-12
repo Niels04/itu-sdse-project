@@ -2,7 +2,7 @@ name: Retrain
 
 on:
   schedule:
-    - cron: "23 5 * * *"   # every day at 05:23 UTC
+    - cron: "23 5 * * 1" # every Monday at 05:23 UTC, once per 7-day drift window
   workflow_dispatch:
     inputs:
       force_retrain:

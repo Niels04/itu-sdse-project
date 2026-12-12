@@ -95,7 +95,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** GitHub Actions starts every workflow file in `.github/workflows/` on its own triggers (events such as a pull request or a push), so more files mean more runs.\
 **Decision:** One CI workflow, `ci.yml`, tells GitHub when to run: on pull requests, on pushes to main and by hand (#16). It runs the Go tests and then starts `pipeline.go`. The teachers' old workflow files were removed (#4).\
 **Rejected:** One workflow per task (more runs, and the same setup repeated in every file).\
-**Consequences:** Every PR trains the model, so a run takes a few minutes and sometimes fails on a network error (a re-run fixes it). That is fine at this size; with a longer training we would do the full training only on main. Retraining is planned as its own scheduled workflow (Decision-17).
+**Consequences:** Every PR trains the model, so a run takes a few minutes and sometimes fails on a network error (a re-run fixes it). That is fine at this size; with a longer training we would do the full training only on main. Retraining has its own scheduled workflow (Decision-17).
 
 ## Decision-13: Walking skeleton first, then modules
 
