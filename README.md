@@ -146,7 +146,46 @@ flowchart LR
 A run also creates `models/model/`, `artifacts/` and `mlflow-state/`. They are not in Git.
 
 ## Pipeline
-<maia fills this in>
+### Prerequisites
+- [Go](https://go.dev/dl/)
+- [Docker](https://docs.docker.com/get-docker/), running
+- [uv](https://docs.astral.sh/uv/)
+
+### Local Run
+From the repository root:
+```
+go run pipeline.go
+```
+The first run can take a long time, as the packages are being downloaded.
+It ends with `Pipeline finished`.
+
+### The Stages in Order
+1. Unit Test: `tests/test_units.py` with pytest.
+2. Data: `dvc pull` fetches the metadata files.
+3. Train: `vial_classifier/modeling/train.py` downloads the images, trains
+   the model and writes the results and the drift baseline.
+4. Export: `vial_classifier/modeling/export.py` exports the best model as an
+   MLflow model.
+5. Model Test: pytest checks the new results against the reference results
+   in `tests/fixtures/` and that the model answers the test images.
+aaaaa
+
+### Where the Result Lands
+- `models/model/`: the exported MLflow model
+- `artifacts/`: results, drift baseline and image statistics
+
+### Run Tests Separately
+```
+go test -v .
+uv run pytest
+```
+
+### CI
+- `.github/workflows/ci.yml` runs the same pipeline on every PR on main and uploads  the model as artifact.
+
+### Retraining
+- `.github/workflows/retrain.yml` checks /drift scheduled every Monday and restarts CI if drift is reported.
+
 
 ## Serving
 <luca fills this in>
