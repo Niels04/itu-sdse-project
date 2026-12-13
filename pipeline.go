@@ -17,6 +17,8 @@ import (
 	"dagger.io/dagger"
 )
 
+// baseImage is a floating tag: uv.lock pins every Python package, but the
+// image itself can change when the tag moves (see Limitations in the README).
 const baseImage = "ghcr.io/astral-sh/uv:python3.13-bookworm"
 
 // Azure: the CLI image and the app that az_setup.md created once by hand.
@@ -34,7 +36,9 @@ func main() {
 	}
 }
 
-// run connects to Dagger and chains the stages in order.
+// run connects to Dagger and chains the stages in order. The cheap unit tests
+// come first, so a broken change fails before the slow training. The model is
+// tested after export, so only a tested model can be published.
 func run(ctx context.Context) error {
 	client, err := dagger.Connect(ctx, dagger.WithLogOutput(os.Stderr))
 	if err != nil {
@@ -67,14 +71,15 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("pipeline failed: %w", err)
 	}
 
-	// Only publish if on main branch:
+	// Publish and deploy only on main: main is protected and only changes
+	// through reviewed PRs (Decision-04). A PR run stops after the model test.
 	if os.Getenv("GITHUB_REF") == "refs/heads/main" {
-		// get the sha of the current commit
+		// Tag the image with the commit SHA instead of "latest", so every running
+		// image can be traced back to its commit and rolled back (Decision-09).
 		sha, err := currentCommitSHA()
 		if err != nil {
 			return fmt.Errorf("pipeline failed: %w", err)
 		}
-		// construct the image reference from the sha
 		imgRef, err := imageRef("Niels04", sha)
 		if err != nil {
 			return fmt.Errorf("pipeline failed: %w", err)
@@ -84,7 +89,8 @@ func run(ctx context.Context) error {
 			return fmt.Errorf("pipeline failed: %w", err)
 		}
 
-		// Request an OIDC token only when deploying from main.
+		// Log in to Azure with a short-lived OIDC token instead of a stored
+		// password. Azure only trusts tokens from main in this repository (Decision-15).
 		federatedToken, err := getGitHubOIDCToken(ctx)
 		if err != nil {
 			return fmt.Errorf("get Azure OIDC token: %w", err)
@@ -104,7 +110,10 @@ func run(ctx context.Context) error {
 // -------- PIPELINE STEPS
 
 // baseContainer copies the project into a Python container and installs
-// exactly the packages locked in uv.lock.
+// exactly the packages locked in uv.lock. Local state (the virtual environment,
+// earlier models, MLflow state, downloaded pictures) is left out, so a local
+// run starts as clean as a CI run. The uv cache is kept between runs, so
+// packages are not downloaded again.
 func baseContainer(client *dagger.Client) *dagger.Container {
 	source := client.Host().Directory(".", dagger.HostDirectoryOpts{
 		Exclude: []string{".venv", "artifacts", "models/model", "mlflow-state", "data/images/raw", "data/test/*.jpg"},
@@ -118,17 +127,21 @@ func baseContainer(client *dagger.Client) *dagger.Container {
 		WithExec([]string{"uv", "sync", "--frozen"})
 }
 
-// unitTestStage runs the tests in tests/test_units.py with pytest. (so only the unit tests)
+// unitTestStage runs only the unit tests (tests/test_units.py). They need no
+// data or trained model, so they can run before the slow stages.
 func unitTestStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "pytest", "tests/test_units.py"})
 }
 
-// model prediction test stage runs all tests in tests/ with pytest.
+// predictStage runs all tests in tests/, including test_model.py, which compares
+// the trained model with the reference results (Decision-14). Despite its name,
+// it tests the model; it does not serve predictions.
 func predictStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "pytest"})
 }
 
-// dataStage fetches the metadata files tracked by DVC.
+// dataStage fetches the metadata lists tracked by DVC. The pictures themselves
+// are downloaded later, in the train stage (Decision-08).
 func dataStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "dvc", "pull"})
 }
@@ -144,9 +157,11 @@ func exportStage(c *dagger.Container) *dagger.Container {
 }
 
 // deployStage moves the Azure Container App to the newly published image.
-// It runs the Azure CLI in a container and logs in as a service principal,
-// so no browser is needed. The credentials reach the container as Dagger
-// secrets, so they never appear in the logs.
+// It runs the Azure CLI in a container and logs in with the OIDC token from
+// GitHub (a federated credential), so no password is stored anywhere and no
+// browser is needed. The IDs and the token reach the container as Dagger
+// secrets, so they never appear in the logs. The app itself was created once
+// by hand with az_setup.md; this stage only updates its image.
 func deployStage(client *dagger.Client, imgRef string, federatedToken string) *dagger.Container {
 	if os.Getenv("AZURE_CLIENT_ID") == "" {
 		panic("AZURE_CLIENT_ID is missing")
@@ -198,6 +213,9 @@ func imageRef(owner, sha string) (string, error) {
 
 }
 
+// publishStage builds the serving image from the tested container's /app, so
+// only a model that passed the tests is packaged, and pushes it to GHCR. The
+// Dockerfile copies only the code, the model and the drift baseline.
 func publishStage(ctx context.Context, client *dagger.Client, tested *dagger.Container, owner, ref string) error {
 	tokenValue := os.Getenv("GITHUB_TOKEN")
 	if tokenValue == "" {
@@ -215,7 +233,8 @@ func publishStage(ctx context.Context, client *dagger.Client, tested *dagger.Con
 	return nil
 }
 
-// currentCommitSHA() returns the SHA of the current git commit
+// currentCommitSHA returns the SHA of the current commit: from GITHUB_SHA in CI,
+// otherwise from git on the local machine.
 func currentCommitSHA() (string, error) {
 	if sha := strings.TrimSpace(os.Getenv("GITHUB_SHA")); sha != "" {
 		return sha, nil
@@ -241,7 +260,9 @@ func checkArtifact(dir string) error {
 	return nil
 }
 
-// getGitHubOIDCToken requests a short-lived OIDC token from GitHub.
+// getGitHubOIDCToken requests a short-lived OIDC token from GitHub. It only
+// works in CI, where ci.yml grants "id-token: write". The audience below is the
+// one Azure expects for federated credentials.
 func getGitHubOIDCToken(ctx context.Context) (string, error) {
 	requestURL := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL")
 	requestToken := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
