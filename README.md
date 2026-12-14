@@ -151,5 +151,26 @@ A run also creates `models/model/`, `artifacts/` and `mlflow-state/`. They are n
 ## Serving
 <luca fills this in>
 
-## Limitations
-<Nielson fills this in>
+## Limitations and MLOPs maturity level
+
+- **Container base image:** The container base image `ghcr.io/astral-sh/uv:python3.13-bookworm-slim` uses a floating tag. While it specifies the minor Python version, the exact version may still change over time, potentially limiting exact reproducibility.
+
+- **Changes in pictures:** Currently, no checksum verification is performed for the pictures downloaded for training. Furthermore, if images cannot be downloaded, only a warning is issued. Consequently, the model may be trained on fewer images than expected without failing the training process.
+
+- **Inference log reset:** The inference logs are reset every time a new model instance is deployed. This potentially limits the ability to detect model drift over time, as historical inference data is not retained across deployments.
+
+- **Automated training and deployment:** Whenever new code changes are merged into `main`, a new model is automatically trained and deployed. While this provides a high degree of automation, it may not be desirable in environments where training is costly. Ideally, retraining should only be triggered by code changes that actually affect the model, rather than, for example, documentation changes. Additionally, the current pipeline does not check whether the newly trained model outperforms the previously deployed model before deployment. Instead, it only checks whether performance is sufficiently close to the reference results. A direct performance comparison between the old and new models is currently only possible locally.
+
+- **Azure setup:** The Azure setup described in `azure_setup.md` is cumbersome, particularly the configuration of federated credentials for OIDC authentication. This process could be simplified by providing a script that automates the setup and accepts the required configuration parameters.
+
+- **Testing of deployment code:** Changes to the deployment code must currently be tested manually, since deployment only takes place after changes have been merged into `main`. This could be addressed by automatically deploying the current model to a dedicated testing endpoint for every pull request and running automated integration tests against that endpoint before merging.
+
+- **Reference results:** The current tests only verify whether accuracy and AUC fall within predefined ranges. The full confusion matrix is not compared against the reference results. Consequently, qualitative differences in model predictions may go unnoticed. Changes in the distribution of confidence values may also remain undetected.
+
+**MLOps Maturity Level (0–2)**
+
+*Reference: [w09] – "PDF version of GitHub Pages", pp. 21–28. on LearnIT*
+
+Due to the aforementioned limitations, we cannot assign the project a maturity level of 2. Achieving this level would likely require more robust integration checks beyond verifying that model accuracy and AUC approximately match the reference results. In particular, persistent inference logs and automated integration testing of the deployment code would be beneficial. The latter could be implemented by hosting the model on a dedicated testing endpoint and automatically executing integration tests against it before changes are merged into `main`.
+
+For now, we consider the project to qualify for **MLOps maturity level 1**. Testing, training, deployment, and retraining are performed fully automatically, subject to the limitations described above, and the overall process is reasonably reproducible.

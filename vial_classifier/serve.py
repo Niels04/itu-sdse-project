@@ -35,8 +35,6 @@ from vial_classifier.monitoring import (
     detect_drift
 )
 
-# Where the endpoint lives in production
-PROD_ENDPOINT = "https://mlops-itu-jtk.ondigitalocean.app"# what does this do? It is never used...
 
 print("Configuration loaded")
 
