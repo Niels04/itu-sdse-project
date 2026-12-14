@@ -168,7 +168,6 @@ It ends with `Pipeline finished`.
    MLflow model.
 5. Model Test: pytest checks the new results against the reference results
    in `tests/fixtures/` and that the model answers the test images.
-aaaaa
 
 ### Where the Result Lands
 - `models/model/`: the exported MLflow model
