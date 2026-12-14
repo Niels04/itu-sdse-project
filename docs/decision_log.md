@@ -63,7 +63,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** The data must be the same in every run, and DVC is already set up in the teachers' repository.\
 **Decision:** `dvc pull` restores the metadata files from the DVC cache committed to the repository and checks them against their md5 fingerprint. The import is frozen, so DVC never asks the source again.\
 **Rejected:** Git LFS, an open-source extension to Git for large files (DVC was already set up and is taught in the course).\
-**Consequences:** New data needs a manual `dvc update`. The md5 covers only the list of pictures and their labels. The pictures themselves (training and test) are downloaded in every run without a checksum, so a picture could change on the server without us noticing, as long as its file name stays the same; only the model test would catch it, and only if accuracy or ROC AUC moved by more than 0.02 (Decision-14). A picture that fails to download is skipped with a warning, so a run can train on fewer pictures and still pass.
+**Consequences:** New data needs a manual `dvc update`. The md5 covers only the list of pictures and their labels. The pictures themselves (training and test) are downloaded in every run without a checksum, so a picture could change on the server without us noticing, as long as its file name stays the same; only the model test would catch it, and only if accuracy or ROC AUC moved by more than 0.02 (Decision-14). A picture that fails to download is skipped with a warning, so a run can train on fewer pictures and still pass. We chose not to add a retry for failed downloads; the README lists it under Limitations.
 
 ## Decision-09: The model is versioned by the workflow artifact and the SHA-tagged image
 
@@ -103,7 +103,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** Building the pipeline and splitting the code into modules are two big changes.\
 **Decision:** First a walking skeleton: the notebooks' code as a few scripts, run by a pipeline that grew one step at a time (Decision-11). Then the split into modules in small PRs, moving functions unchanged ("move, do not rewrite").\
 **Rejected:** Splitting into modules first (with no pipeline yet to run the model test, mistakes in the split would only show up later, mixed up with errors in the new pipeline).\
-**Consequences:** The pipeline already works when the split begins, and the model test runs on every split PR, so a failing test points to the split in that PR. The price is that the code stays in a few large scripts (`train.py`, `export.py`, `serve.py`) until the split in December.
+**Consequences:** The pipeline already works when the split begins, and the model test runs on every split PR, so a failing test points to the split in that PR. The price is that the code stays in a few large scripts (`train.py`, `export.py`, `serve.py`) until the split in December. The serving wrapper stays in `train.py`, where it is created and logged: moving it would only tidy the files, and because MLflow pickles it into the model, the move would need a hand-tested serving image, which we left out due to time constraints before the hand-in.
 
 ## Decision-14: Go unit tests for the pipeline, reference-based tests for the model
 
@@ -111,7 +111,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** The course expects Go tests. CI already runs the whole pipeline on every PR, and the refactoring must not change what the model computes.\
 **Decision:** Go: table-driven unit tests (one test runs through a table of inputs and expected results) for `imageRef` and `checkArtifact`, two small helper functions in `pipeline.go`. Python: unit tests for the data split and the model's output shape; a model test against a reference run from the original notebooks (accuracy and ROC AUC within 0.02); and an inference test that sends the ten test pictures to the exported model and checks that it answers with valid predictions.\
 **Rejected:** Python tests only; a Go test that runs the whole pipeline (it would repeat CI); aiming for high test coverage (time better spent on the pipeline).\
-**Consequences:** The Go tests only cover small pieces of logic, so a broken pipeline shows up in CI, not in `go test`. The newer helpers that read the commit SHA and fetch the Azure login token are only tested in practice, when the pipeline runs on main. The reference run is a starting point for the refactoring, not a quality target (at the thresholds it uses, it labels every test picture as defective).
+**Consequences:** The Go tests only cover small pieces of logic, so a broken pipeline shows up in CI, not in `go test`. The newer helpers that read the commit SHA and fetch the Azure login token are only tested in practice, when the pipeline runs on main. The reference run is a starting point for the refactoring, not a quality target (at the thresholds it uses, it labels every test picture as defective).  We chose not to add tests for the serving wrapper and the drift functions: the Go tests, the unit tests and the model test already cover the task's requirement for tests, and we spent the time on documentation instead.
 
 ## Decision-15: Deploy to Azure Container Apps from a Dagger step, with OIDC login
 
