@@ -1,5 +1,7 @@
 # ITU BDS MLOPS'26 - Project (V2)
 
+This project classifies pictures of pharmaceutical vials as clean (0) or defective (1) with a small CNN (see the [dataset description](docs/pharmaceutical-vial-dataset.md)). We turned the teachers' two notebooks into a Python package and a Dagger pipeline in Go. GitHub Actions runs the pipeline to test, train and export the model, and on main to deploy it to Azure.
+
 ## Task Description
 
 The task description that this repository aims to live up to can be found [here.](task.md)
@@ -10,7 +12,7 @@ Follow these steps to clone, set up, and run the project locally:
 
 1. **Clone the repository:**
    ```bash
-   git clone git@github.com:Niels04/itu-sdse-project.git
+   git clone https://github.com/Niels04/itu-sdse-project.git
    ```
 
 2. **Navigate into the project directory:**
@@ -27,11 +29,7 @@ Follow these steps to clone, set up, and run the project locally:
    ```bash
    go run pipeline.go
    ```
-   This command executes the pipeline, which automatically:
-   * Pulls data from DVC
-   * Trains the model
-   * Conducts unit tests
-   * Packages the model into a Docker container and saves it locally
+   This runs the whole pipeline locally in containers: unit tests, `dvc pull`, training, export and the model test (see [Pipeline](#pipeline)). The exported MLflow model lands in `models/model/`. The pipeline only builds, publishes and deploys the serving image when it runs on main in CI; to build and run the image yourself, see [Serving](#serving).
 
 
 ## Inference Example Commands (Linux/Mac)
@@ -90,7 +88,7 @@ See the instructions [here.](az_setup.md)
 
 ## Project Structure
 
-The repository follows the Cookiecutter Data Science layout (see [Decision-06](docs/decision_log.md)). All choices and their trade-offs are in the [decision log](docs/decision_log.md).
+The Python package `vial_classifier/` follows the Cookiecutter Data Science layout, while `data/`, `docs/` and `notebooks/` keep the teachers' folders (see [Decision-06](docs/decision_log.md)). All choices and their trade-offs are in the [decision log](docs/decision_log.md).
 
 ### How the parts work together
 
@@ -134,7 +132,7 @@ flowchart LR
 │   ├── serve.py                FastAPI in front of the MLflow scoring server
 │   └── modeling/
 │       ├── model.py            the CNN architecture (SimpleCNN)
-│       ├── train.py            training, evaluation and logging to MLflow
+│       ├── train.py            training, evaluation, the serving wrapper and logging to MLflow
 │       └── export.py           picks the model to serve and exports it to models/model
 ├── pipeline.go                 the Dagger pipeline: unit tests, data, train, export, model test; on main also publish and deploy
 ├── pipeline_test.go            Go unit tests for the pipeline's helper functions
@@ -143,7 +141,7 @@ flowchart LR
 └── task.md                     the teachers' task description
 ```
 
-A run also creates `models/model/`, `artifacts/` and `mlflow-state/`. They are not in Git.
+A pipeline run writes `models/model/` and `artifacts/` to your folder; running the notebooks or `train.py` directly also creates `mlflow-state/`. None of them are in Git.
 
 ## Pipeline
 ### Prerequisites
@@ -161,11 +159,11 @@ It ends with `Pipeline finished`.
 
 ### The Stages in Order
 1. Unit Test: `tests/test_units.py` with pytest.
-2. Data: `dvc pull` fetches the metadata files.
+2. Data: `dvc pull` restores the metadata files from the DVC cache committed to the repository.
 3. Train: `vial_classifier/modeling/train.py` downloads the images, trains
    the model and writes the results and the drift baseline.
-4. Export: `vial_classifier/modeling/export.py` exports the best model as an
-   MLflow model.
+4. Export: `vial_classifier/modeling/export.py` promotes the newly trained model
+   in the MLflow registry and exports it as an MLflow model.
 5. Model Test: pytest checks the new results against the reference results
    in `tests/fixtures/` and that the model answers the test images.
 
@@ -176,11 +174,12 @@ It ends with `Pipeline finished`.
 ### Run Tests Separately
 ```
 go test -v .
-uv run pytest
+uv run pytest tests/test_units.py
 ```
+`tests/test_model.py` needs the test pictures, which only exist inside the pipeline's container, so it runs in stage 5 (Model Test).
 
 ### CI
-- `.github/workflows/ci.yml` runs the same pipeline on every PR on main and uploads  the model as artifact.
+- `.github/workflows/ci.yml` runs the same pipeline on every pull request and on every push to main, and uploads the exported model (`models/model/`) as the workflow artifact `model`. On main, the pipeline also publishes the serving image to GHCR and deploys it to Azure.
 
 ### Retraining
 - `.github/workflows/retrain.yml` checks /drift scheduled every Monday and restarts CI if drift is reported.
@@ -270,21 +269,23 @@ The response is forwarded from MLflow. Its JSON has a `predictions` object conta
 
 This design follows the plan’s preference for a small serving image and a live endpoint. The FastAPI wrapper adds `/health`, `/version`, and `/drift` alongside MLflow’s scoring service; using the scoring server alone would not provide those routes. Batch prediction and the training container as the serving image were rejected because the project needs an online endpoint and the training environment contains material the serving service does not need.
 
-## Limitations and MLOPs maturity level
+## Limitations and MLOps maturity level
 
-- **Container base image:** The container base image `ghcr.io/astral-sh/uv:python3.13-bookworm-slim` uses a floating tag. While it specifies the minor Python version, the exact version may still change over time, potentially limiting exact reproducibility.
+- **Container base images:** The base images `ghcr.io/astral-sh/uv:python3.13-bookworm` (pipeline) and `ghcr.io/astral-sh/uv:python3.13-bookworm-slim` (serving image) use floating tags. While they specify the minor Python version, the exact version may still change over time, potentially limiting exact reproducibility.
 
 - **Changes in pictures:** Currently, no checksum verification is performed for the pictures downloaded for training. Furthermore, if images cannot be downloaded, only a warning is issued. Consequently, the model may be trained on fewer images than expected without failing the training process.
 
 - **Inference log reset:** The inference logs are reset every time a new model instance is deployed. This potentially limits the ability to detect model drift over time, as historical inference data is not retained across deployments.
 
-- **Automated training and deployment:** Whenever new code changes are merged into `main`, a new model is automatically trained and deployed. While this provides a high degree of automation, it may not be desirable in environments where training is costly. Ideally, retraining should only be triggered by code changes that actually affect the model, rather than, for example, documentation changes. Additionally, the current pipeline does not check whether the newly trained model outperforms the previously deployed model before deployment. Instead, it only checks whether performance is sufficiently close to the reference results. A direct performance comparison between the old and new models is currently only possible locally.
+- **Automated training and deployment:** Whenever new code changes are merged into `main`, a new model is automatically trained and deployed. While this provides a high degree of automation, it may not be desirable in environments where training is costly. Ideally, retraining should only be triggered by code changes that actually affect the model, rather than, for example, documentation changes. Additionally, the current pipeline does not check whether the newly trained model outperforms the previously deployed model before deployment. Instead, it only checks whether performance is sufficiently close to the reference results. `export.py` does compare the new model with the production model, but only when it is run directly on our own computers, and even then it exports the newly trained model (see Decision-10).
 
-- **Azure setup:** The Azure setup described in `azure_setup.md` is cumbersome, particularly the configuration of federated credentials for OIDC authentication. This process could be simplified by providing a script that automates the setup and accepts the required configuration parameters.
+- **Azure setup:** The Azure setup described in `az_setup.md` is cumbersome, particularly the configuration of federated credentials for OIDC authentication. This process could be simplified by providing a script that automates the setup and accepts the required configuration parameters.
 
 - **Testing of deployment code:** Changes to the deployment code must currently be tested manually, since deployment only takes place after changes have been merged into `main`. This could be addressed by automatically deploying the current model to a dedicated testing endpoint for every pull request and running automated integration tests against that endpoint before merging.
 
 - **Reference results:** The current tests only verify whether accuracy and AUC fall within predefined ranges. The full confusion matrix is not compared against the reference results. Consequently, qualitative differences in model predictions may go unnoticed. Changes in the distribution of confidence values may also remain undetected.
+
+- **Model quality:** At the thresholds it uses, the reference run labels every test picture as defective, and our model stays within 0.02 of it, so the model test mainly checks that the pipeline still works, not that the predictions are useful (see Decision-14).
 
 **MLOps Maturity Level (0–2)**
 
