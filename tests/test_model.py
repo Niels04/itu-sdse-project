@@ -33,7 +33,7 @@ def test_json_results():
         pytest.skip("No results found at \"artifacts/model_results.json\"")
     
     model_results = _load_json(model_results_path)#---- get results from current model
-    reference_results = _load_json(ROOT / "tests" / "fixtures" / "974b7c2da065508646268fad001c5c166de6201d" / "artifacts" / "model_results.json")#---- dict for reference results
+    reference_results = _load_json(ROOT / "tests" / "fixtures" / "9a4b9abd5095abfe7a433002de75b2090b587e0a" / "artifacts" / "model_results.json")#---- dict for reference results
     
     acc_diff = abs(model_results["accuracy"] - reference_results["accuracy"])
     roc_auc_diff = abs(model_results["roc_auc"] - reference_results["roc_auc"])
