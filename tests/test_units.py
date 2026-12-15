@@ -36,8 +36,3 @@ def test_simple_cnn_output_shape():
         output = model(image)
     assert output.shape == (1, 1) # check output has right size
 
-
-def test_dummy():
-    """Just a dummy test that never fails."""
-
-    assert True, "This should not fail."
