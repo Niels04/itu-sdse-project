@@ -64,7 +64,7 @@ Retrieves model drift monitoring information, including detected drift, sample c
 
 ### 4. Inference for one Image
 ```bash
-base64 < YOUR_IMAGE.jpg | tr -d '\n' > img.b64
+base64 < image.jpg | tr -d '\n' > img.b64
 ```
 Encode an image in base64.
 ```bash
@@ -187,7 +187,88 @@ uv run pytest
 
 
 ## Serving
-<luca fills this in>
+
+### Serving image
+The serving image runs the model as a web service. It uses Python 3.13 and the locked runtime dependencies from `uv.lock`. It includes the `vial_classifier` package, the exported MLflow model in `models/model`, and `artifacts/drift_baseline_stats.json`, which `/drift` uses for comparison. It leaves out training and test images, the local MLflow history, and development tools such as pytest and ruff because the serving container needs the exported model and its baseline, not the training environment.
+
+Build the model and baseline from the project root, then build and run the image:
+
+```bash
+go run pipeline.go
+```
+Build the serving image from the project root:
+
+```bash
+docker build -f docker/Dockerfile.model-serve -t model-serve .
+```
+Run the image, mapping port 5001 on your machine to the container:
+
+```bash
+docker run --rm -p 5001:5001 model-serve
+```
+The container runs vial_classifier.serve on port 5001. That FastAPI app starts MLflow’s scoring server as a subprocess on the internal port 5002 and forwards inference requests to it. FastAPI adds the health, version, and drift routes around the scoring server.
+
+### Publish and deploy
+
+On a push to `main`, `.github/workflows/ci.yml` runs the Go tests and then `pipeline.go` in Dagger. The pipeline runs unit tests, fetches DVC metadata, trains and exports the model, and runs the model tests. Only after those tests pass does the `main` branch path build the serving image from the tested pipeline container and publish it to GHCR. The tag is the commit SHA, in the form `ghcr.io/niels04/model-serve:<commit-sha>`, which links the image to the commit that produced it. Pull request runs stop before publishing and deployment.
+
+After publishing, the pipeline gets a short-lived GitHub OIDC token and uses Azure CLI in a container to update the existing Azure Container App to that SHA-tagged image. The app’s ingress sends requests on port 5001 to the serving container. The initial app setup is described in `az_setup.md`; subsequent pushes to `main` trigger the pipeline update.
+
+
+### Endpoints
+
+The examples below use the deployed Azure URL from the repository. To call a local container, replace that URL with `http://localhost:5001`.
+
+
+#### 1. Health check
+
+```bash
+curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/health
+```
+
+When the MLflow scoring server is ready, `/health` returns HTTP 200 with `{"status":"ok"}`. While it loads, it returns HTTP 503 with `{"status":"loading"}`; if the scoring subprocess has stopped, it returns HTTP 503 with `{"status":"error"}`.
+
+#### 2. Model version
+
+```bash
+curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/version
+```
+
+`/version` reads `version.json` from the exported model and returns an object with `model_version` and `trained_at`. If that file is missing, it returns `{"model_version":"unknown","trained_at":null}`.
+
+#### 3. Drift detection
+
+```bash
+curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/drift
+```
+
+`/drift` compares recent inference confidences and predicted classes with the training baseline using KS tests. It returns whether drift was detected, the sample count, and the confidence and class-distribution test results.
+
+#### 4. Inference for one image
+
+Encode an image in base64. Replace `image.jpg` with the path to an image file:
+
+```bash
+base64 < image.jpg | tr -d '\n' > img.b64
+```
+
+Embed the base64-encoded image in the JSON request:
+
+```bash
+jq -n --rawfile img img.b64 '{instances: [$img]}' > payload.json
+```
+
+Send the JSON payload to `/invocations`:
+
+```bash
+curl -X POST https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/invocations \
+  -H "Content-Type: application/json" \
+  -d @payload.json
+```
+
+The response is forwarded from MLflow. Its JSON has a `predictions` object containing arrays for `predictions`, `confidences` and `raw_outputs`, plus `num_samples`.
+
+This design follows the plan’s preference for a small serving image and a live endpoint. The FastAPI wrapper adds `/health`, `/version`, and `/drift` alongside MLflow’s scoring service; using the scoring server alone would not provide those routes. Batch prediction and the training container as the serving image were rejected because the project needs an online endpoint and the training environment contains material the serving service does not need.
 
 ## Limitations and MLOPs maturity level
 
