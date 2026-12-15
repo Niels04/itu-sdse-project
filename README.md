@@ -32,56 +32,6 @@ Follow these steps to clone, set up, and run the project locally:
    This runs the whole pipeline locally in containers: unit tests, `dvc pull`, training, export and the model test (see [Pipeline](#pipeline)). The exported MLflow model lands in `models/model/`. The pipeline only builds, publishes and deploys the serving image when it runs on main in CI; to build and run the image yourself, see [Serving](#serving).
 
 
-## Inference Example Commands (Linux/Mac)
-
-The following commands demonstrate how to interact with the deployed inference API.
-
-### 1. Health Check
-
-```bash
-curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/health
-```
-
-Checks whether the inference API is running and responding to requests.
-
-### 2. Model Version
-
-```bash
-curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/version
-```
-
-Returns the currently deployed model version and its training timestamp.
-
-### 3. Drift Detection
-
-```bash
-curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/drift
-```
-
-Retrieves model drift monitoring information, including detected drift, sample counts, and class distribution changes.
-
-### 4. Inference for one Image
-```bash
-base64 < image.jpg | tr -d '\n' > img.b64
-```
-Encode an image in base64.
-```bash
-jq -n --rawfile img img.b64 '{instances: [$img]}' > payload.json
-```
-Embed the base64-encoded image into a json payload.
-```bash
-curl -X POST https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/invocations \
-  -H "Content-Type: application/json" \
-  -d @payload.json
-```
-Send the json payload for inference. Example output:
-```json
-{"predictions": {"predictions": [1], "confidences": [0.5144], "raw_outputs": [0.5144], "num_samples": 1}}
-```
-   * Packages the model into a Docker container and saves it locally in models/model
-   * Publishes the docker container to ghcr
-   * Updates the Azure Containerapp to the new image.
-    ``
 ## Azure Setup
 
 See the instructions [here.](az_setup.md)
@@ -190,7 +140,7 @@ uv run pytest tests/test_units.py
 ### Serving image
 The serving image runs the model as a web service. It uses Python 3.13 and the locked runtime dependencies from `uv.lock`. It includes the `vial_classifier` package, the exported MLflow model in `models/model`, and `artifacts/drift_baseline_stats.json`, which `/drift` uses for comparison. It leaves out training and test images, the local MLflow history, and development tools such as pytest and ruff because the serving container needs the exported model and its baseline, not the training environment.
 
-Build the model and baseline from the project root, then build and run the image:
+First build the model and the drift baseline from the project root. They land in `models/model/` and `artifacts/`, which the Dockerfile copies:
 
 ```bash
 go run pipeline.go
@@ -205,11 +155,11 @@ Run the image, mapping port 5001 on your machine to the container:
 ```bash
 docker run --rm -p 5001:5001 model-serve
 ```
-The container runs vial_classifier.serve on port 5001. That FastAPI app starts MLflow’s scoring server as a subprocess on the internal port 5002 and forwards inference requests to it. FastAPI adds the health, version, and drift routes around the scoring server.
+The container runs vial_classifier.serve on port 5001. That FastAPI app starts MLflow’s scoring server as a subprocess on the internal port 5002 and forwards inference requests to it. FastAPI adds the health, version, and drift routes around the scoring server. The prediction itself is made by the model's pyfunc wrapper, `SimpleLoggingWrapper`, which `train.py` defines and saves inside `models/model` (Decision-13): it decodes the picture, applies the image transform and the default threshold from `config.py`, and appends each prediction to `artifacts/inference_log.json`, which `/drift` reads.
 
 ### Publish and deploy
 
-On a push to `main`, `.github/workflows/ci.yml` runs the Go tests and then `pipeline.go` in Dagger. The pipeline runs unit tests, fetches DVC metadata, trains and exports the model, and runs the model tests. Only after those tests pass does the `main` branch path build the serving image from the tested pipeline container and publish it to GHCR. The tag is the commit SHA, in the form `ghcr.io/niels04/model-serve:<commit-sha>`, which links the image to the commit that produced it. Pull request runs stop before publishing and deployment.
+On a push to `main`, `.github/workflows/ci.yml` runs the Go tests and then `pipeline.go` in Dagger. The pipeline runs the unit tests, restores the DVC metadata, trains and exports the model, and runs the model tests. Only after those tests pass does the `main` branch path build the serving image from the tested pipeline container and publish it to GHCR. The tag is the commit SHA, in the form `ghcr.io/niels04/model-serve:<commit-sha>`, which links the image to the commit that produced it. Pull request runs stop before publishing and deployment.
 
 After publishing, the pipeline gets a short-lived GitHub OIDC token and uses Azure CLI in a container to update the existing Azure Container App to that SHA-tagged image. The app’s ingress sends requests on port 5001 to the serving container. The initial app setup is described in `az_setup.md`; subsequent pushes to `main` trigger the pipeline update.
 
@@ -233,7 +183,7 @@ When the MLflow scoring server is ready, `/health` returns HTTP 200 with `{"stat
 curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontainerapps.io/version
 ```
 
-`/version` reads `version.json` from the exported model and returns an object with `model_version` and `trained_at`. If that file is missing, it returns `{"model_version":"unknown","trained_at":null}`.
+`/version` reads `version.json` from the exported model and returns an object with `model_version` and `trained_at`. If that file is missing, it returns `{"model_version":"unknown","trained_at":null}`. Each CI run starts with an empty registry (Decision-10), so `model_version` is always `1`; the training timestamp and the image's commit SHA (Decision-09) tell deployments apart.
 
 #### 3. Drift detection
 
@@ -244,6 +194,8 @@ curl -i https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azurecontain
 `/drift` compares recent inference confidences and predicted classes with the training baseline using KS tests. It returns whether drift was detected, the sample count, and the confidence and class-distribution test results.
 
 #### 4. Inference for one image
+
+The task asks for a binary image payload. `/invocations` (and its alias `/infer`) takes the picture's bytes base64-encoded inside JSON, `{"instances": [...]}`, because MLflow's scoring server, which answers the request, only accepts JSON or CSV. This is the contract from the teachers' deployment notebook.
 
 Encode an image in base64. Replace `image.jpg` with the path to an image file:
 
@@ -267,7 +219,7 @@ curl -X POST https://mlops-itu-jtk.blackmoss-d80ae7ed.germanywestcentral.azureco
 
 The response is forwarded from MLflow. Its JSON has a `predictions` object containing arrays for `predictions`, `confidences` and `raw_outputs`, plus `num_samples`.
 
-This design follows the plan’s preference for a small serving image and a live endpoint. The FastAPI wrapper adds `/health`, `/version`, and `/drift` alongside MLflow’s scoring service; using the scoring server alone would not provide those routes. Batch prediction and the training container as the serving image were rejected because the project needs an online endpoint and the training environment contains material the serving service does not need.
+This design is recorded in [Decision-19](docs/decision_log.md): a small serving image and a live endpoint. The FastAPI wrapper adds `/health`, `/version`, and `/drift` alongside MLflow’s scoring service; using the scoring server alone would not provide those routes. Batch prediction and the training container as the serving image were rejected because the project needs an online endpoint and the training environment contains material the serving service does not need.
 
 ## Limitations and MLOps maturity level
 
