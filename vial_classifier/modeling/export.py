@@ -264,10 +264,11 @@ import tempfile
 from datetime import datetime, timezone
 
 def resolve_model_uri():
-    """Resolve which model to serve: Production alias, else the newest
-    registered version, else the latest run's artifact."""
+    """Resolve which model to serve: the `best` alias, else the Production
+    alias, else the newest registered version, else the latest run's artifact."""
 
-    # Export the latest trained candidate in case the current candidate ties with Production
+    #train.py gives the `best` alias to every new model, so the newest model is
+    # exported even when the comparison above kept Production (e.g. on a tie)
     try:
         mv = client.get_model_version_by_alias(name=model_name, alias="best")
         source = getattr(mv, "source", None) or mv.storage_location

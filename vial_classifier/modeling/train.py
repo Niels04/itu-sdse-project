@@ -641,7 +641,7 @@ print("SimpleLoggingWrapper defined")
    
 # # MODEL REGISTRATION
 # 
-# In this section we register the trained model in the model registry and promote it to production if it performs better than the current production model.
+# In this section we register the trained model in the model registry, move it to Staging and give it the `best` alias. export.py then compares it with the production model and promotes the winner.
 
  
 import time
@@ -676,7 +676,7 @@ def wait_until_ready(model_name, model_version, max_attempts=10):
 # - `mlflow-state/` - the run history (SQLite) and the run artifacts, including the pyfunc model
 # - the model registry now has the new model version in **Staging** with the `best` alias
 # 
-# Open `02_deployment.ipynb` to select the best model, promote it to production and serve it.
+# The next pipeline stage, `vial_classifier/modeling/export.py`, picks the model to serve and exports it to `models/model`.
 
 if __name__ == "__main__":
     os.makedirs("artifacts", exist_ok=True)
@@ -796,7 +796,7 @@ if __name__ == "__main__":
     
     # # Save model artifacts
     # 
-    # Saves the checkpoint and the results locally and logs the pyfunc model (wrapped with the optimal threshold from the tuning) as the model artifact of the run.
+    # Saves the checkpoint and the results locally and logs the pyfunc model as the model artifact of the run. As in the teachers' notebook, the wrapper uses the default threshold from config.py (0.5); the tuned threshold is used for the test results and the drift baseline and is stored in the checkpoint.
 
     
     print("\nSaving model artifacts...")
