@@ -45,7 +45,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 
 **Status:** Accepted · **Date:** 2026-11-12\
 **Context:** The teachers' repository already has the standard data/, docs/ and notebooks/ folders, but the code lives only in two notebooks.\
-**Decision:** We follow the Cookiecutter Data Science template for the rest: our own Python package `vial_classifier/` (#5), with the template's module names, without its generated code.\
+**Decision:** We follow the Cookiecutter Data Science template for the rest: our own Python package `vial_classifier/` (#5), with the template's module names where they fit (`config.py`, `dataset.py`, `features.py`, `modeling/train.py`) and our own names for the rest, without its generated code.\
 **Rejected:** A structure of our own; the full template (adds code and libraries we don't use).\
 **Consequences:** We write the modules ourselves, one small PR at a time.
 
@@ -79,7 +79,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** The notebooks log training runs with MLflow and use its model registry to pick the model to export.\
 **Decision:** MLflow writes to a local SQLite file in `mlflow-state/`; no MLflow server runs.\
 **Rejected:** An MLflow server with a database (must be hosted and kept running all the time); DVC experiments (the notebooks already use MLflow).\
-**Consequences:** Locally the runs are kept, but in CI the SQLite file disappears with the runner when the job ends. `export.py` already compares a new model with the one in production, but in CI it always finds an empty registry (no earlier model), so the new model always wins. What is missing is a persistent store: an MLflow server that CI can reach. `train.py` gets its MLflow address from `config.py`, but `export.py` sets its own, so both would have to point to that server.
+**Consequences:** The runs are only kept when the notebooks, `train.py` or `export.py` are run directly on our own computers. A pipeline run, locally or in CI, keeps `mlflow-state/` inside its container, so it always finds an empty registry (no earlier model), and the new model always wins. `export.py` already compares the new model with the one in production, but since #29 it exports the version with the `best` alias, which `train.py` gives to every new model, so that a new model is exported even when its score ties with production. A comparison that decides which model is deployed would need both a persistent store, an MLflow server that CI can reach, and an export of the Production version. `train.py` gets its MLflow address from `config.py`, but `export.py` sets its own, so both would have to point to that server.
 
 ## Decision-11: The pipeline is a plain Go program, pipeline.go
 
@@ -135,11 +135,11 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** Notebook 2 asks for retraining when drift is found, and the serving API on Azure should not hold a GitHub token (a key that can start workflows).\
 **Decision:** `retrain.yml` runs every Monday and can be started by hand. It asks `/drift` on the Azure endpoint and, if drift is found, starts `ci.yml`, which retrains and redeploys. When started by hand, the option `force_retrain` starts `ci.yml` without drift, to test the wiring.\
 **Rejected:** The serving API starts the workflow itself (it would need a GitHub token). A daily check (the drift window is seven days, and a retrain on the same data gives the same model).\
-**Consequences:** Drift can go unnoticed for up to a week. The training data is frozen (Decision-08), so a retrain gives essentially the same model until new data has been added with `dvc update`. GitHub switches scheduled workflows off in a fork by default, so `retrain.yml` must be enabled under the Actions tab.
+**Consequences:** Drift can go unnoticed for up to a week. The training data is frozen (Decision-08), so a retrain gives essentially the same model until new data has been added with `dvc update`. GitHub switches scheduled workflows off in a fork by default, so `retrain.yml` must be enabled under the Actions tab. If the endpoint does not answer, the check reads no drift and the run still passes.
 
 ## Decision-18: Release tags v0.1 and v1.0
 
-**Status:** Accepted, not yet implemented · **Date:** 2026-11-12\
+**Status:** Accepted · **Date:** 2026-11-12, v0.1 set 2026-12-11 (merge of #38)\
 **Context:** We need fixed points in the history to refer to at the exam. A tag is a fixed name on one commit.\
 **Decision:** Tag v0.1 when the endpoint works on Azure (the first version that works end to end), and v1.0 on the commit we hand in. As usual, 0.x means still in progress and 1.0 the first finished version.\
 **Rejected:** No tags (we would have to refer to commit hashes).\
