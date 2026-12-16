@@ -66,13 +66,13 @@ flowchart LR
 │   └── Dockerfile.model-serve  slim serving image
 ├── docs/                       decision log, architecture diagrams, dataset description
 ├── infra/azure/app.yaml        Azure Container App spec
-├── notebooks/                  the teachers' original notebooks (reference only)
+├── notebooks/                  the teachers' notebooks, run with two workers to record the reference
 ├── scripts/
 │   └── capture_reference.sh    runs the notebooks to record the reference results for the model test
 ├── tests/
 │   ├── test_units.py           unit tests (data split, model output shape)
 │   ├── test_model.py           compares the trained model with the reference results
-│   └── fixtures/               the reference results
+│   └── fixtures/               reference results, one folder per commit; test_model.py uses the newest
 ├── vial_classifier/            the Python package
 │   ├── config.py               paths and parameters
 │   ├── dataset.py              downloads, loads and splits the pictures
@@ -237,7 +237,7 @@ This design is recorded in [Decision-19](docs/decision_log.md): a small serving 
 
 - **Reference results:** The current tests only verify whether accuracy and AUC fall within predefined ranges. The full confusion matrix is not compared against the reference results. Consequently, qualitative differences in model predictions may go unnoticed. Changes in the distribution of confidence values may also remain undetected.
 
-- **Model quality:** At the thresholds it uses, the reference run labels every test picture as defective, and our model stays within 0.02 of it, so the model test mainly checks that the pipeline still works, not that the predictions are useful (see Decision-14).
+- **Model quality:** With two DataLoader workers, as the teachers asked, the reference run classifies all 24 clean test pictures correctly but misses 13 of the 88 defective ones (accuracy 0.88, ROC AUC 0.98). In a quality check, a missed defect is the costly error, but accuracy and ROC AUC do not single it out: a model that missed two more defective pictures could still pass the model test (see Decision-14). The confidences lie close to 0.5 (between 0.498 and 0.511 on the validation set), so they rank the pictures well but say little about how sure the model is, and the drift rule on a mean shift of 0.1 is unlikely to fire (see Decision-16).
 
 **MLOps Maturity Level (0–2)**
 
