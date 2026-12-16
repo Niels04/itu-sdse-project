@@ -151,7 +151,7 @@ func trainStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "python", "vial_classifier/modeling/train.py"})
 }
 
-// exportStage registers the best run and exports the servable model to models/model.
+// exportStage promotes the newly trained model in the MLflow registry and exports it to models/model.
 func exportStage(c *dagger.Container) *dagger.Container {
 	return c.WithExec([]string{"uv", "run", "python", "vial_classifier/modeling/export.py"})
 }

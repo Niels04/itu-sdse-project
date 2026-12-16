@@ -119,7 +119,7 @@ Retrieves the service principal's Object ID and stores it in `SP_OBJECT_ID` for 
 **5. Create the federated credential configuration**
 
 ```bash
-cat > github-main-fic.json <<'JSON'
+cat > github-main-fic.json <<JSON
 {
   "name": "github-actions-main",
   "issuer": "https://token.actions.githubusercontent.com/",
