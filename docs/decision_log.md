@@ -23,7 +23,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Status:** Accepted · **Date:** 2026-11-26\
 **Context:** Our commit history mixed styles ("Test/go test", "added ...", "ci: ..."), and semantic commit messages are part of the teachers' assessment criteria.\
 **Decision:** Commit messages and PR titles follow Conventional Commits: `<type>: <short description>` in imperative, lowercase, no period. Types: feat, fix, docs, ci, test, refactor, chore.\
-**Consequences:** The PR title becomes the merge commit on main, so the reviewer checks the title before merging. We also used `style`, a common type for formatting-only changes, once (`gofmt` on `pipeline.go`, 7 December).
+**Consequences:** The PR title becomes the merge commit on main, so the reviewer checks the title before merging. We also used `style`, a common type for formatting-only changes, once (`gofmt` on `pipeline.go`, 7 December). We did not always keep the rule: #23 was merged with its old title, one commit uses `doc`, and six PR titles from December are in the past tense ("added ...").
 
 ## Decision-04: GitHub Flow with a protected main
 
@@ -55,7 +55,7 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 **Context:** Everyone, CI and the serving image must install the same packages, and the teachers require exact versions (1 Dec).\
 **Decision:** uv manages Python and the packages. The teachers' exact versions are copied into `pyproject.toml`, and every package, including the ones they depend on, is locked in `uv.lock` (#6, #27).\
 **Rejected:** pip and requirements.txt as our install method (pins only the packages we list, not the whole dependency tree; the course's Dagger example uses uv).\
-**Consequences:** Every install gets exactly the same package versions, so nothing changes unexpectedly; only the base image, which uses a floating tag, can still change. Any version change means a new uv.lock in a PR, and team members used to pip have to install and learn uv.
+**Consequences:** Every install gets exactly the same package versions, so nothing changes unexpectedly; only the base images, which use floating tags, can still change. Any version change means a new uv.lock in a PR, and team members used to pip have to install and learn uv.
 
 ## Decision-08: DVC with import-url for the metadata
 
@@ -149,6 +149,6 @@ Meeting-01 to Meeting-03 record decisions made at our group meetings. Decision-0
 
 **Status:** Accepted · **Date:** 2026-11-12, image added 2026-12-03 (#29)\
 **Context:** The task asks for a running endpoint, and notebook 2 puts a FastAPI app in front of MLflow's scoring server.\
-**Decision:** `serve.py` starts MLflow's scoring server (MLflow's ready-made server that loads the model and answers requests) inside the container and puts a FastAPI app in front of it with `/health`, `/version`, `/invocations`, `/infer` and `/drift` (#17). The serving image uses a slim base image and installs only the runtime packages from `uv.lock`, without test and development tools (#29). Azure runs exactly one copy (`infra/azure/app.yaml`).\
+**Decision:** `serve.py` starts MLflow's scoring server (MLflow's ready-made server that loads the model and answers requests) inside the container and puts a FastAPI app in front of it with `/health`, `/version`, `/invocations`, `/infer` and `/drift` (#17). The serving image uses a slim base image and installs only the runtime packages from `uv.lock`, without test and development tools (#29), except `nbconvert`, which #48 added as a runtime dependency for `capture_reference.sh`. Azure runs exactly one copy (`infra/azure/app.yaml`).\
 **Rejected:** Batch prediction, where many pictures are scored at once on a schedule (the task asks for an endpoint); MLflow's scoring server alone (no `/drift` or `/version`); serving from the training container (larger, with test tools).\
 **Consequences:** Training and serving install the same package versions from `uv.lock`. The prediction log lives inside the container (Decision-16), which only works because there is one copy: with more copies, each would keep its own log.
