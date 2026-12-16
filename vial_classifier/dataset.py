@@ -231,8 +231,9 @@ def create_dataloaders(train_dataset, val_dataset, test_dataset, train_transform
     val_data = GlassVialDataset(list(val_paths), list(val_labels), val_transforms)
     test_data = GlassVialDataset(list(test_paths), list(test_labels), val_transforms)
 
-    # num_workers=2, as the teachers asked on LearnIT (8 Dec): the workers change the order of the
-    # random augmentations, so our model can match the one the course dashboard checks against
+    # num_workers=2, as the teachers asked on LearnIT (8 Dec): each worker draws the random
+    # augmentations from its own seed, so the training differs from a run with num_workers=0
+    # and our model can match the one the course dashboard checks against
     train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, num_workers=2, pin_memory=True)
     val_loader = DataLoader(val_data, batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
     test_loader = DataLoader(test_data, batch_size=batch_size, shuffle=False, num_workers=2, pin_memory=True)
@@ -242,4 +243,3 @@ def create_dataloaders(train_dataset, val_dataset, test_dataset, train_transform
     print(f"  Test: {len(test_loader)} batches")
 
     return train_loader, val_loader, test_loader
-
